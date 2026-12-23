@@ -359,10 +359,10 @@ impl Morselizer for ParquetMorselizer {
 /// PruneWithStatistics
 ///        |
 ///        v
-///   LoadPageIndex?   (skipped when all surviving row groups are fully matched)
+///  LoadBloomFilters? (skipped when Bloom filters cannot prune surviving row groups)
 ///        |
 ///        v
-///  LoadBloomFilters
+///   LoadPageIndex?   (skipped when surviving row groups do not need the page index)
 ///        |
 ///        v
 ///   BuildStream
@@ -393,10 +393,10 @@ enum ParquetOpenState {
     PrepareFilters(Box<MetadataLoadedParquetOpen>),
     /// Pruning Row Groups
     PruneWithStatistics(Box<FiltersPreparedParquetOpen>),
-    /// Loading [Parquet Page Index](https://parquet.apache.org/docs/file-format/pageindex/)
-    LoadPageIndex(BoxFuture<'static, Result<RowGroupsPrunedParquetOpen>>),
     /// Loading bloom filters required for row-group pruning
     LoadBloomFilters(BoxFuture<'static, Result<RowGroupsPrunedParquetOpen>>),
+    /// Loading [Parquet Page Index](https://parquet.apache.org/docs/file-format/pageindex/)
+    LoadPageIndex(BoxFuture<'static, Result<RowGroupsPrunedParquetOpen>>),
     /// Builds the final reader stream
     ///
     /// TODO: split state as this currently does both I/O and CPU work.
@@ -416,9 +416,9 @@ impl fmt::Debug for ParquetOpenState {
             ParquetOpenState::PruneFile(_) => "PruneFile",
             ParquetOpenState::LoadMetadata(_) => "LoadMetadata",
             ParquetOpenState::PrepareFilters(_) => "PrepareFilters",
-            ParquetOpenState::LoadPageIndex(_) => "LoadPageIndex",
             ParquetOpenState::PruneWithStatistics(_) => "PruneWithStatistics",
             ParquetOpenState::LoadBloomFilters(_) => "LoadBloomFilters",
+            ParquetOpenState::LoadPageIndex(_) => "LoadPageIndex",
             ParquetOpenState::BuildStream(_) => "BuildStream",
             ParquetOpenState::Ready(_) => "Ready",
             ParquetOpenState::Done => "Done",
@@ -529,7 +529,8 @@ struct FiltersPreparedParquetOpen {
 
 /// State of [`ParquetOpenState`]
 ///
-/// Result of CPU-only row-group pruning before optional bloom-filter I/O.
+/// Result of CPU-only row-group pruning before optional bloom-filter and
+/// page-index I/O.
 struct RowGroupsPrunedParquetOpen {
     prepared: FiltersPreparedParquetOpen,
     row_groups: RowGroupAccessPlanFilter,
@@ -648,39 +649,23 @@ impl ParquetOpenState {
                 )))
             }
             ParquetOpenState::PruneWithStatistics(prepared) => {
-                let mut prepared_row_groups = (*prepared).prune_row_groups()?;
+                let prepared_row_groups = (*prepared).prune_row_groups()?;
                 if prepared_row_groups.row_groups.is_fully_pruned() {
                     return Ok(ParquetOpenState::Done);
                 }
-                if prepared_row_groups.should_load_page_index()? {
-                    Ok(ParquetOpenState::LoadPageIndex(
-                        prepared_row_groups.load_page_index().boxed(),
-                    ))
-                } else {
-                    if prepared_row_groups
-                        .prepared
-                        .page_pruning_predicate
-                        .is_some()
-                        && !prepared_row_groups.row_groups.is_empty()
-                    {
-                        let prepared = &prepared_row_groups.prepared.loaded.prepared;
-                        ParquetFileMetrics::add_page_index_load_skipped(
-                            &prepared.metrics,
-                            prepared.partition_index,
-                            &prepared.file_name,
-                            1,
-                        );
-                    }
+                if prepared_row_groups.should_load_bloom_filters() {
                     Ok(ParquetOpenState::LoadBloomFilters(
                         prepared_row_groups.load_bloom_filters().boxed(),
                     ))
+                } else {
+                    prepared_row_groups.into_page_index_or_build_stream()
                 }
-            }
-            ParquetOpenState::LoadPageIndex(future) => {
-                Ok(ParquetOpenState::LoadPageIndex(future))
             }
             ParquetOpenState::LoadBloomFilters(future) => {
                 Ok(ParquetOpenState::LoadBloomFilters(future))
+            }
+            ParquetOpenState::LoadPageIndex(future) => {
+                Ok(ParquetOpenState::LoadPageIndex(future))
             }
             ParquetOpenState::BuildStream(prepared) => {
                 Ok(ParquetOpenState::Ready(prepared.build_stream()?))
@@ -787,20 +772,18 @@ impl MorselPlanner for ParquetMorselPlanner {
                     Ok(ParquetOpenState::PrepareFilters(Box::new(future.await?)))
                 })))
             }
-            ParquetOpenState::LoadPageIndex(future) => {
-                Ok(Some(Self::schedule_io(async move {
-                    Ok(ParquetOpenState::LoadBloomFilters(
-                        future.await?.load_bloom_filters().boxed(),
-                    ))
-                })))
-            }
             ParquetOpenState::LoadBloomFilters(future) => {
                 Ok(Some(Self::schedule_io(async move {
                     let pruned = future.await?;
                     if pruned.row_groups.is_fully_pruned() {
                         return Ok(ParquetOpenState::Done);
                     }
-                    Ok(ParquetOpenState::BuildStream(Box::new(pruned)))
+                    pruned.into_page_index_or_build_stream()
+                })))
+            }
+            ParquetOpenState::LoadPageIndex(future) => {
+                Ok(Some(Self::schedule_io(async move {
+                    Ok(ParquetOpenState::BuildStream(Box::new(future.await?)))
                 })))
             }
             ParquetOpenState::Ready(stream) => {
@@ -1373,6 +1356,45 @@ impl FiltersPreparedParquetOpen {
 }
 
 impl RowGroupsPrunedParquetOpen {
+    /// Returns true if Bloom filter pruning can run on any surviving row group.
+    fn should_load_bloom_filters(&self) -> bool {
+        self.prepared.loaded.prepared.enable_bloom_filter
+            && self
+                .prepared
+                .pruning_predicate
+                .as_ref()
+                .is_some_and(|p| !p.predicate().literal_guarantees().is_empty())
+            && !self.row_groups.is_empty()
+            && self
+                .row_groups
+                .row_group_indexes()
+                .any(|idx| !self.row_groups.access_plan().is_fully_matched(idx))
+    }
+
+    /// Transitions to [`ParquetOpenState::LoadPageIndex`] when surviving row
+    /// groups benefit from page indexes, or directly to
+    /// [`ParquetOpenState::BuildStream`] otherwise.
+    fn into_page_index_or_build_stream(mut self) -> Result<ParquetOpenState> {
+        if self.should_load_page_index()? {
+            Ok(ParquetOpenState::LoadPageIndex(
+                self.load_page_index().boxed(),
+            ))
+        } else {
+            if self.prepared.page_pruning_predicate.is_some()
+                && !self.row_groups.is_empty()
+            {
+                let prepared = &self.prepared.loaded.prepared;
+                ParquetFileMetrics::add_page_index_load_skipped(
+                    &prepared.metrics,
+                    prepared.partition_index,
+                    &prepared.file_name,
+                    1,
+                );
+            }
+            Ok(ParquetOpenState::BuildStream(Box::new(self)))
+        }
+    }
+
     /// Returns true if the reader would benefit from a page index load, given
     /// the current pruning predicate and row group access plan.
     ///
@@ -1514,14 +1536,9 @@ impl RowGroupsPrunedParquetOpen {
 
     /// Load bloom filters needed for pruning when enabled and a pruning predicate exists.
     async fn load_bloom_filters(mut self) -> Result<RowGroupsPrunedParquetOpen> {
-        if let Some(predicate) =
-            self.prepared.pruning_predicate.as_ref().map(|p| p.as_ref())
-            && self.prepared.loaded.prepared.enable_bloom_filter
-            && !self.row_groups.is_empty()
-            && self
-                .row_groups
-                .row_group_indexes()
-                .any(|idx| !self.row_groups.access_plan().is_fully_matched(idx))
+        if self.should_load_bloom_filters()
+            && let Some(predicate) =
+                self.prepared.pruning_predicate.as_ref().map(|p| p.as_ref())
         {
             // Use the existing reader for bloom filter I/O;
             // replace with a fresh reader for decoding below.
