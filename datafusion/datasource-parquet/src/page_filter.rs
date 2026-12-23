@@ -193,13 +193,13 @@ impl<'a> PagePruningAccessPlanFilterBuilder<'a> {
 }
 
 /// Result of applying page-index pruning to a [`ParquetAccessPlan`].
-pub(crate) struct PagePruningResult {
-    pub(crate) access_plan: ParquetAccessPlan,
+pub struct PagePruningResult {
+    pub access_plan: ParquetAccessPlan,
     /// Pages skipped because the containing row group was fully matched by
     /// row-group statistics.
-    pub(crate) pages_skipped_by_fully_matched: usize,
+    pub pages_skipped_by_fully_matched: usize,
     /// Rows skipped by page-level limit pruning.
-    pub(crate) limit_pruned_rows: usize,
+    pub limit_pruned_rows: usize,
 }
 
 impl PagePruningResult {
@@ -238,7 +238,7 @@ impl PagePruningAccessPlanFilter {
 
     /// Returns an updated [`ParquetAccessPlan`] and metrics by applying predicates
     /// to the parquet page index, if any.
-    pub(crate) fn prune_plan_with_page_index_and_metrics(
+    pub fn prune_plan_with_page_index_and_metrics(
         &self,
         mut access_plan: ParquetAccessPlan,
         parquet_schema: &SchemaDescriptor,
@@ -348,7 +348,7 @@ impl PagePruningAccessPlanFilter {
 
     /// Returns the index of the leaf column that each page pruning predicate
     /// reads.
-    pub(crate) fn leaf_indexes(&self) -> Vec<usize> {
+    pub fn leaf_indexes(&self) -> Vec<usize> {
         self.predicates
             .iter()
             .filter_map(|predicate| Some(predicate.single_key()?.leaf()))

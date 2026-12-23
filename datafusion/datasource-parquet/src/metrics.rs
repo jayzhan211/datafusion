@@ -139,7 +139,7 @@ pub struct ParquetFileMetrics {
 /// counter can record. [`ParquetFileMetrics::bytes_scanned`] has the same
 /// ceiling.
 #[derive(Debug)]
-pub(crate) struct ByteProgress {
+pub struct ByteProgress {
     /// Bytes of the scanned range not yet credited.
     remaining: usize,
     bytes_processed: Count,
@@ -147,7 +147,7 @@ pub(crate) struct ByteProgress {
 
 impl ByteProgress {
     /// Start tracking a range of `total` bytes.
-    pub(crate) fn new(total: u64, bytes_processed: Count) -> Self {
+    pub fn new(total: u64, bytes_processed: Count) -> Self {
         Self {
             remaining: saturating_usize(total),
             bytes_processed,
@@ -155,7 +155,7 @@ impl ByteProgress {
     }
 
     /// Record that the scan is finished with `bytes` more of the range.
-    pub(crate) fn credit(&mut self, bytes: u64) {
+    pub fn credit(&mut self, bytes: u64) {
         let bytes = saturating_usize(bytes).min(self.remaining);
         self.remaining -= bytes;
         self.bytes_processed.add(bytes);
@@ -327,7 +327,7 @@ impl ParquetFileMetrics {
     /// [`ByteProgress`] ever touches it, and a public field would make every
     /// future metric added here a breaking change for anyone constructing the
     /// struct with a literal.
-    pub(crate) fn bytes_processed_counter(
+    pub fn bytes_processed_counter(
         metrics: &ExecutionPlanMetricsSet,
         partition: usize,
         filename: &str,
@@ -344,7 +344,7 @@ impl ParquetFileMetrics {
     /// The counter is only registered when there is a non-zero value. This keeps
     /// [`ParquetFileMetrics::new`] from cloning the filename and metrics set for
     /// files that never use this metric.
-    pub(crate) fn add_page_index_pages_skipped_by_fully_matched(
+    pub fn add_page_index_pages_skipped_by_fully_matched(
         metrics: &ExecutionPlanMetricsSet,
         partition: usize,
         filename: &str,
@@ -366,7 +366,7 @@ impl ParquetFileMetrics {
     ///
     /// This metric is registered lazily to avoid adding per-file metric setup
     /// overhead when the optimization does not apply.
-    pub(crate) fn add_limit_pruned_rows(
+    pub fn add_limit_pruned_rows(
         metrics: &ExecutionPlanMetricsSet,
         partition: usize,
         filename: &str,
@@ -386,7 +386,7 @@ impl ParquetFileMetrics {
 
     /// Record that page index I/O was skipped because row-group statistics
     /// already proved page index could not prune further.
-    pub(crate) fn add_page_index_load_skipped(
+    pub fn add_page_index_load_skipped(
         metrics: &ExecutionPlanMetricsSet,
         partition: usize,
         filename: &str,
@@ -421,7 +421,7 @@ impl ParquetFileMetrics {
 /// Note this counts *suppression events*, not row groups: a run of
 /// consecutive fully-matched row groups shares a single toggle (the filter
 /// stays off across the run with no further rebuilds).
-pub(crate) struct RowFilterSkippedFullyMatchedMetric {
+pub struct RowFilterSkippedFullyMatchedMetric {
     metrics: ExecutionPlanMetricsSet,
     partition: usize,
     filename: String,
@@ -429,7 +429,7 @@ pub(crate) struct RowFilterSkippedFullyMatchedMetric {
 }
 
 impl RowFilterSkippedFullyMatchedMetric {
-    pub(crate) fn new(
+    pub fn new(
         metrics: &ExecutionPlanMetricsSet,
         partition: usize,
         filename: &str,
@@ -443,7 +443,7 @@ impl RowFilterSkippedFullyMatchedMetric {
     }
 
     /// Record one suppression, registering the counter on first use.
-    pub(crate) fn add_one(&mut self) {
+    pub fn add_one(&mut self) {
         let count = self.count.get_or_insert_with(|| {
             MetricBuilder::new(&self.metrics)
                 .with_new_label("filename", self.filename.clone())

@@ -407,7 +407,7 @@ impl ParquetAccessPlan {
     }
 
     /// Return true if the i-th row group is fully matched and scanned.
-    pub(crate) fn is_fully_matched(&self, idx: usize) -> bool {
+    pub fn is_fully_matched(&self, idx: usize) -> bool {
         self.should_scan(idx) && self.fully_matched[idx]
     }
 
@@ -630,7 +630,7 @@ impl ParquetAccessPlan {
 
     /// Validate selections and prepare row groups for the decoder without
     /// converting local selections into a single file-level selection.
-    pub(crate) fn prepare(
+    pub fn prepare(
         self,
         row_group_meta_data: &[RowGroupMetaData],
     ) -> Result<PreparedAccessPlan> {
@@ -682,16 +682,16 @@ impl ParquetAccessPlan {
 /// A row group's selection and static match status travel together when the
 /// scan order changes.
 #[derive(Debug)]
-pub(crate) struct PreparedRowGroup {
-    pub(crate) selection: RowGroupSelection,
+pub struct PreparedRowGroup {
+    pub selection: RowGroupSelection,
     /// Whether statistics proved every row passes the predicate.
-    pub(crate) fully_matched: bool,
+    pub fully_matched: bool,
 }
 
 /// The final scan order and row-group-local selections passed to the decoder.
 #[derive(Debug)]
-pub(crate) struct PreparedAccessPlan {
-    pub(crate) row_groups: Vec<PreparedRowGroup>,
+pub struct PreparedAccessPlan {
+    pub row_groups: Vec<PreparedRowGroup>,
 }
 
 impl PreparedAccessPlan {
@@ -716,7 +716,7 @@ impl PreparedAccessPlan {
     /// - 0 or 1 row groups (nothing to reorder)
     /// - The leading sort expression is not a simple column reference
     /// - Statistics are unavailable
-    pub(crate) fn reorder_by_statistics(
+    pub fn reorder_by_statistics(
         mut self,
         sort_order: &LexOrdering,
         file_metadata: &ParquetMetaData,
@@ -850,7 +850,7 @@ impl PreparedAccessPlan {
     }
 
     /// Reverse row-group order while preserving local row coordinates.
-    pub(crate) fn reverse(mut self) -> Self {
+    pub fn reverse(mut self) -> Self {
         self.row_groups.reverse();
         self
     }
@@ -866,7 +866,7 @@ impl PreparedAccessPlan {
     /// at the first row group whose output is not known, since it may
     /// produce fewer rows than it holds, and once `limit` rows are covered:
     /// the scan stops reading before it reaches the row groups after that.
-    pub(crate) fn select_tail_for_limit(
+    pub fn select_tail_for_limit(
         mut self,
         limit: usize,
         all_rows_match: bool,

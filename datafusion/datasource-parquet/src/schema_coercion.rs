@@ -73,7 +73,7 @@ pub fn apply_file_schema_type_coercions(
 /// Like [`apply_file_schema_type_coercions`], but also coerces compatible
 /// string/binary file fields to dictionary types already present in the table
 /// schema.
-pub(crate) fn apply_file_schema_type_coercions_with_rle(
+pub fn apply_file_schema_type_coercions_with_rle(
     table_schema: &Schema,
     file_schema: &Schema,
     enable_rle_to_dictionary: bool,
@@ -422,7 +422,7 @@ pub(crate) fn uniform_dict_schemas(schemas: Vec<Schema>) -> Vec<Schema> {
         .collect()
 }
 
-pub(crate) fn dictionary_reads_enabled(
+pub fn dictionary_reads_enabled(
     enable_rle_to_dictionary: bool,
     dictionary_read_max_distinct_values: Option<usize>,
 ) -> bool {

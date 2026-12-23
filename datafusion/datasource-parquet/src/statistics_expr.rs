@@ -72,7 +72,7 @@ use parquet::schema::types::{ColumnPath, SchemaDescriptor};
 /// The key owns its data, so a predicate does not borrow the schemas of
 /// the file.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ParquetStatisticsKey {
+pub struct ParquetStatisticsKey {
     /// The Arrow field of the values. For a column, this is the field of the
     /// file schema.
     field: FieldRef,
@@ -85,7 +85,7 @@ pub(crate) struct ParquetStatisticsKey {
 
 impl ParquetStatisticsKey {
     /// Returns the index of the leaf column that holds the values.
-    pub(crate) fn leaf(&self) -> usize {
+    pub fn leaf(&self) -> usize {
         self.leaf
     }
 

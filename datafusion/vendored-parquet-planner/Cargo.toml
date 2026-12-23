@@ -1,0 +1,41 @@
+[package]
+name = "vendored-parquet-planner"
+description = "POC for #28560: the Parquet morsel planner copied outside datafusion-datasource-parquet"
+version = "0.0.0"
+edition = { workspace = true }
+license = { workspace = true }
+publish = false
+
+[features]
+parquet_encryption = [
+    "parquet/encryption",
+    "datafusion-common/parquet_encryption",
+    "datafusion-execution/parquet_encryption",
+    "datafusion-datasource-parquet/parquet_encryption",
+]
+
+[dependencies]
+arrow = { workspace = true }
+datafusion-common = { workspace = true, features = ["object_store", "parquet"] }
+datafusion-datasource = { workspace = true }
+datafusion-datasource-parquet = { workspace = true }
+datafusion-execution = { workspace = true }
+datafusion-physical-expr = { workspace = true }
+datafusion-physical-expr-adapter = { workspace = true }
+datafusion-physical-expr-common = { workspace = true }
+datafusion-physical-plan = { workspace = true }
+datafusion-pruning = { workspace = true }
+futures = { workspace = true }
+log = { workspace = true }
+object_store = { workspace = true }
+parquet = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+datafusion = { workspace = true, features = ["parquet", "sql"] }
+datafusion-expr = { workspace = true }
+parking_lot = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+url = { workspace = true }

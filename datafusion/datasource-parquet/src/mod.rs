@@ -12,22 +12,22 @@
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 
 pub mod access_plan;
-mod bloom_filter;
+pub mod bloom_filter;
 mod decoder_projection;
 pub mod file_format;
 mod leaf_resolver;
 pub mod metadata;
-mod metrics;
+pub mod metrics;
 mod nested_schema_pruning;
 mod opener;
-mod page_filter;
-mod projection_read_plan;
-mod pruning;
+pub mod page_filter;
+pub mod projection_read_plan;
+pub mod pruning;
 mod push_decoder;
 mod reader;
-mod row_filter;
-mod row_group_filter;
-mod schema_coercion;
+pub mod row_filter;
+pub mod row_group_filter;
+pub mod schema_coercion;
 mod sink;
 mod sort;
 pub mod source;

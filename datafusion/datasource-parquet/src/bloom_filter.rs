@@ -79,7 +79,7 @@ impl BloomFilterStatistics {
 
     /// Returns an empty set with room for the Bloom filters of `capacity`
     /// Parquet leaf columns.
-    pub(crate) fn with_leaf_capacity(capacity: usize) -> Self {
+    pub fn with_leaf_capacity(capacity: usize) -> Self {
         Self {
             column_sbbf: HashMap::new(),
             leaf_sbbf: HashMap::with_capacity(capacity),
@@ -87,13 +87,7 @@ impl BloomFilterStatistics {
     }
 
     /// Add the Bloom filter of the Parquet leaf column with index `leaf`.
-    pub(crate) fn insert_leaf(
-        &mut self,
-        leaf: usize,
-        sbbf: Sbbf,
-        ty: Type,
-        type_length: i32,
-    ) {
+    pub fn insert_leaf(&mut self, leaf: usize, sbbf: Sbbf, ty: Type, type_length: i32) {
         self.leaf_sbbf.insert(
             leaf,
             ColumnBloomFilter {

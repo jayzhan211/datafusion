@@ -296,33 +296,33 @@ pub struct ParquetSource {
     /// Optional user defined parquet file reader factory
     pub(crate) parquet_file_reader_factory: Option<Arc<dyn ParquetFileReaderFactory>>,
     /// Optional policy for deriving each file's Arrow schema after footer loading.
-    pub(crate) schema_provider: Option<Arc<dyn ParquetFileSchemaProvider>>,
+    pub schema_provider: Option<Arc<dyn ParquetFileSchemaProvider>>,
     /// Batch size configuration
-    pub(crate) batch_size: Option<usize>,
+    pub batch_size: Option<usize>,
     /// Optional hint for the size of the parquet metadata
-    pub(crate) metadata_size_hint: Option<usize>,
+    pub metadata_size_hint: Option<usize>,
     /// Projection to apply to the output.
     pub(crate) projection: ProjectionExprs,
     #[cfg(feature = "parquet_encryption")]
-    pub(crate) encryption_factory: Option<Arc<dyn EncryptionFactory>>,
+    pub encryption_factory: Option<Arc<dyn EncryptionFactory>>,
     /// If true, the opener flips row-group iteration order. Unless
     /// `reverse_rows` is also set, within-row-group order is on-disk
     /// order, so the scan is `Inexact` and a `SortExec` is kept in the
     /// plan.
-    reverse_row_groups: bool,
+    pub reverse_row_groups: bool,
     /// If true, the opener also reverses the rows of each row group, so a
     /// scan with `reverse_row_groups` reads every file exactly back to
     /// front. Set only by an `Exact` reverse sort pushdown (see
     /// [`ParquetOptions::enable_exact_reverse_scan`]).
     ///
     /// [`ParquetOptions::enable_exact_reverse_scan`]: datafusion_common::config::ParquetOptions::enable_exact_reverse_scan
-    reverse_rows: bool,
+    pub reverse_rows: bool,
     /// Pool charged for the row group a `reverse_rows` scan buffers. Set by
     /// [`FileSource::with_memory_pool`] when the scan is opened.
-    memory_pool: Option<Arc<dyn MemoryPool>>,
+    pub memory_pool: Option<Arc<dyn MemoryPool>>,
     /// Sort order driving `PreparedAccessPlan::reorder_by_statistics`
     /// in the opener.
-    sort_order_for_reorder: Option<LexOrdering>,
+    pub sort_order_for_reorder: Option<LexOrdering>,
 }
 
 impl ParquetSource {

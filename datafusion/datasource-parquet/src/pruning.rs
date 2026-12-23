@@ -117,7 +117,7 @@ impl ParquetPruningPredicate {
     }
 
     /// Returns the predicate that reads the leaf column statistics.
-    pub(crate) fn predicate(&self) -> &PruningPredicate<ParquetStatisticsKey> {
+    pub fn predicate(&self) -> &PruningPredicate<ParquetStatisticsKey> {
         &self.predicate
     }
 

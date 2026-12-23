@@ -44,6 +44,7 @@ members = [
     "datafusion/sql",
     "datafusion/sqllogictest",
     "datafusion/substrait",
+    "datafusion/vendored-parquet-planner",
     "datafusion/wasmtest",
     "datafusion-cli",
     "datafusion-examples",

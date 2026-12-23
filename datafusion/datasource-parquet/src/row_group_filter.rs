@@ -44,7 +44,7 @@ pub struct RowGroupAccessPlanFilter {
 ///
 /// Note: don't use the location of metadata
 /// <https://github.com/apache/datafusion/issues/5995>
-pub(crate) fn row_group_in_range(
+pub fn row_group_in_range(
     metadata: &RowGroupMetaData,
     range: &FileRange,
     assignment: RowGroupRangeAssignment,
@@ -120,7 +120,7 @@ impl RowGroupAccessPlanFilter {
     }
 
     /// Returns a reference to the inner access plan.
-    pub(crate) fn access_plan(&self) -> &ParquetAccessPlan {
+    pub fn access_plan(&self) -> &ParquetAccessPlan {
         &self.access_plan
     }
 
@@ -529,7 +529,7 @@ impl RowGroupAccessPlanFilter {
     /// as skipped in the access plan, the `row_groups_pruned_bloom_filter` metric is incremented,
     /// and `true` is returned to indicate early rejection (allowing callers to skip loading
     /// remaining column filters).
-    pub(crate) fn prune_row_group_with_bloom_filters(
+    pub fn prune_row_group_with_bloom_filters(
         &mut self,
         idx: usize,
         predicate: &ParquetPruningPredicate,
@@ -559,12 +559,12 @@ impl RowGroupAccessPlanFilter {
 /// Visible to sibling modules so runtime row-group pruners (e.g. the dynamic
 /// TopK pruner in `push_decoder.rs`) can reuse this adapter without
 /// duplicating the statistics plumbing.
-pub(crate) struct RowGroupPruningStatistics<'a> {
-    pub(crate) parquet_schema: &'a SchemaDescriptor,
-    pub(crate) column_orders: Option<&'a [ColumnOrder]>,
-    pub(crate) row_group_metadatas: Vec<&'a RowGroupMetaData>,
-    pub(crate) arrow_schema: &'a Schema,
-    pub(crate) missing_null_counts_as_zero: bool,
+pub struct RowGroupPruningStatistics<'a> {
+    pub parquet_schema: &'a SchemaDescriptor,
+    pub column_orders: Option<&'a [ColumnOrder]>,
+    pub row_group_metadatas: Vec<&'a RowGroupMetaData>,
+    pub arrow_schema: &'a Schema,
+    pub missing_null_counts_as_zero: bool,
 }
 
 impl RowGroupPruningStatistics<'_> {

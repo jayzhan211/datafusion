@@ -41,7 +41,7 @@ use crate::nested_schema_pruning::{
 /// This is the shared output of the column resolution pipeline used by both
 /// the row filter to build `ArrowPredicate`s and the opener to build `ProjectionMask`s
 #[derive(Debug, Clone)]
-pub(crate) struct ParquetReadPlan {
+pub struct ParquetReadPlan {
     /// Projection mask built from leaf column indices in the Parquet schema.
     /// Using a `ProjectionMask` directly (rather than raw indices) prevents
     /// bugs from accidentally mixing up root vs leaf indices.
@@ -562,7 +562,7 @@ pub(crate) struct PushdownColumns {
 /// produces a leaf-level projection mask. Columns missing from the file are
 /// silently skipped since the projection layer handles those by inserting
 /// nulls.
-pub(crate) fn build_projection_read_plan(
+pub fn build_projection_read_plan(
     exprs: impl IntoIterator<Item = Arc<dyn PhysicalExpr>>,
     file_schema: &Schema,
     schema_descr: &SchemaDescriptor,

@@ -123,7 +123,7 @@ fn requires_unsigned_byte_array_order(column: &ColumnDescriptor) -> bool {
 /// (<https://github.com/apache/arrow-rs/pull/6490>), so for those writers a
 /// missing count is zero. For any other writer, or an unparsable `created_by`,
 /// it is unknown.
-pub(crate) fn missing_null_counts_are_zero(file_metadata: &FileMetaData) -> bool {
+pub fn missing_null_counts_are_zero(file_metadata: &FileMetaData) -> bool {
     let Some((writer, version)) = file_metadata
         .created_by()
         .and_then(|created_by| created_by.split_once(" version "))

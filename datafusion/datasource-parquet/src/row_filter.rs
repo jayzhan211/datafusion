@@ -441,7 +441,7 @@ pub fn build_row_filter(
 /// [`RowFilterContext::build_row_filter`](crate::push_decoder::RowFilterContext) rebuilds
 /// on `fully_matched → not-fully-matched` boundaries.
 #[derive(Clone, Debug)]
-pub(crate) struct PrebuiltRowFilterCandidate {
+pub struct PrebuiltRowFilterCandidate {
     /// The predicate expression with all `Column` indices rewritten to point
     /// into the projected file schema.
     physical_expr: Arc<dyn PhysicalExpr>,
@@ -456,7 +456,7 @@ pub(crate) struct PrebuiltRowFilterCandidate {
 }
 
 impl PrebuiltRowFilterCandidate {
-    pub(crate) fn reads_leaf(&self, leaf_idx: usize) -> bool {
+    pub fn reads_leaf(&self, leaf_idx: usize) -> bool {
         self.projection_mask.leaf_included(leaf_idx)
     }
 }
@@ -472,7 +472,7 @@ impl PrebuiltRowFilterCandidate {
 ///
 /// Returns `Ok(None)` when the predicate has no push-downable conjuncts, in
 /// which case callers should skip installing a `RowFilter` entirely.
-pub(crate) fn prebuild_row_filter_candidates(
+pub fn prebuild_row_filter_candidates(
     expr: &Arc<dyn PhysicalExpr>,
     file_schema: &SchemaRef,
     metadata: &ParquetMetaData,
@@ -517,7 +517,7 @@ pub(crate) fn prebuild_row_filter_candidates(
 /// per-predicate metric counters and (optionally) reordering by
 /// `required_bytes`. This is the cheap per-row-group rebuild path — no tree
 /// walks, no column resolution, only counter allocation.
-pub(crate) fn row_filter_from_prebuilt(
+pub fn row_filter_from_prebuilt(
     prebuilt: &[PrebuiltRowFilterCandidate],
     reorder_predicates: bool,
     file_metrics: &ParquetFileMetrics,
