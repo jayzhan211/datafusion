@@ -15,73 +15,33 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::fmt::{self, Formatter};
 use std::sync::Arc;
 
 use arrow::datatypes::TimeUnit;
-use datafusion_common::config::ConfigOptions;
-use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
-use datafusion_common::{Result, internal_err};
+use datafusion_common::Result;
 use datafusion_datasource::file::FileSource;
-use datafusion_datasource::file_scan_config::{FileScanConfig, FileScanConfigBuilder};
-use datafusion_datasource::file_stream::FileOpener;
+use datafusion_datasource::file_scan_config::FileScanConfig;
 use datafusion_datasource::morsel::Morselizer;
-use datafusion_datasource::source::DataSourceExec;
-use datafusion_datasource::{PartitionedFile, TableSchema};
 use datafusion_datasource_parquet::DefaultParquetFileReaderFactory;
 use datafusion_datasource_parquet::schema_coercion::dictionary_reads_enabled;
-use datafusion_datasource_parquet::source::ParquetSource;
-use datafusion_execution::memory_pool::MemoryPool;
-use datafusion_physical_expr::EquivalenceProperties;
-use datafusion_physical_expr::projection::ProjectionExprs;
+use datafusion_datasource_parquet::source::{ParquetMorselizerFactory, ParquetSource};
 use datafusion_physical_expr_adapter::DefaultPhysicalExprAdapterFactory;
-use datafusion_physical_expr_common::physical_expr::PhysicalExpr;
-use datafusion_physical_expr_common::sort_expr::PhysicalSortExpr;
-use datafusion_physical_plan::filter_pushdown::FilterPushdownPropagation;
-use datafusion_physical_plan::metrics::ExecutionPlanMetricsSet;
-use datafusion_physical_plan::sort_pushdown::SortOrderPushdownResult;
-use datafusion_physical_plan::{DisplayFormatType, ExecutionPlan};
 use object_store::ObjectStore;
 
 use crate::opener::{ParquetMorselizer, build_virtual_columns_state};
 
-/// A [`ParquetSource`] that opens files with this crate's planner.
-#[derive(Clone, Debug)]
-pub struct VendoredParquetSource {
-    inner: ParquetSource,
-}
+/// Opens Parquet files with this crate's planner.
+#[derive(Debug)]
+pub struct VendoredPlanner;
 
-impl VendoredParquetSource {
-    pub fn new(inner: ParquetSource) -> Self {
-        Self { inner }
-    }
-
-    /// `inner` is what a [`ParquetSource`] method returned as its updated self.
-    fn rewrap(inner: Arc<dyn FileSource>) -> Arc<dyn FileSource> {
-        match inner.downcast_ref::<ParquetSource>() {
-            Some(source) => Arc::new(Self::new(source.clone())),
-            None => inner,
-        }
-    }
-}
-
-impl FileSource for VendoredParquetSource {
-    fn create_file_opener(
-        &self,
-        _object_store: Arc<dyn ObjectStore>,
-        _base_config: &FileScanConfig,
-        _partition: usize,
-    ) -> Result<Arc<dyn FileOpener>> {
-        internal_err!("VendoredParquetSource only supports the Morsel API")
-    }
-
+impl ParquetMorselizerFactory for VendoredPlanner {
     fn create_morselizer(
         &self,
+        source: &ParquetSource,
         object_store: Arc<dyn ObjectStore>,
         base_config: &FileScanConfig,
         partition: usize,
     ) -> Result<Box<dyn Morselizer>> {
-        let source = &self.inner;
         let options = &source.table_parquet_options().global;
         let predicate = source.filter();
         let table_schema = source.table_schema().clone();
@@ -151,113 +111,5 @@ impl FileSource for VendoredParquetSource {
             sort_order_for_reorder: source.sort_order_for_reorder.clone(),
             virtual_state,
         }))
-    }
-
-    fn reorder_files(&self, files: Vec<PartitionedFile>) -> Vec<PartitionedFile> {
-        self.inner.reorder_files(files)
-    }
-
-    fn table_schema(&self) -> &TableSchema {
-        self.inner.table_schema()
-    }
-
-    fn filter(&self) -> Option<Arc<dyn PhysicalExpr>> {
-        self.inner.filter()
-    }
-
-    fn exact_filter(&self) -> Option<Arc<dyn PhysicalExpr>> {
-        self.inner.exact_filter()
-    }
-
-    fn with_batch_size(&self, batch_size: usize) -> Arc<dyn FileSource> {
-        Self::rewrap(self.inner.with_batch_size(batch_size))
-    }
-
-    fn with_memory_pool(
-        &self,
-        memory_pool: &Arc<dyn MemoryPool>,
-    ) -> Option<Arc<dyn FileSource>> {
-        self.inner.with_memory_pool(memory_pool).map(Self::rewrap)
-    }
-
-    fn try_pushdown_projection(
-        &self,
-        projection: &ProjectionExprs,
-    ) -> Result<Option<Arc<dyn FileSource>>> {
-        Ok(self
-            .inner
-            .try_pushdown_projection(projection)?
-            .map(Self::rewrap))
-    }
-
-    fn projection(&self) -> Option<&ProjectionExprs> {
-        self.inner.projection()
-    }
-
-    fn metrics(&self) -> &ExecutionPlanMetricsSet {
-        self.inner.metrics()
-    }
-
-    fn file_type(&self) -> &str {
-        "vendored_parquet"
-    }
-
-    fn fmt_extra(&self, t: DisplayFormatType, f: &mut Formatter) -> fmt::Result {
-        self.inner.fmt_extra(t, f)
-    }
-
-    fn try_pushdown_filters(
-        &self,
-        filters: Vec<Arc<dyn PhysicalExpr>>,
-        config: &ConfigOptions,
-    ) -> Result<FilterPushdownPropagation<Arc<dyn FileSource>>> {
-        let mut result = self.inner.try_pushdown_filters(filters, config)?;
-        result.updated_node = result.updated_node.map(Self::rewrap);
-        Ok(result)
-    }
-
-    fn try_pushdown_sort(
-        &self,
-        order: &[PhysicalSortExpr],
-        eq_properties: &EquivalenceProperties,
-    ) -> Result<SortOrderPushdownResult<Arc<dyn FileSource>>> {
-        Ok(self
-            .inner
-            .try_pushdown_sort(order, eq_properties)?
-            .map(Self::rewrap))
-    }
-
-    fn apply_expressions(
-        &self,
-        f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
-    ) -> Result<TreeNodeRecursion> {
-        self.inner.apply_expressions(f)
-    }
-}
-
-/// Replaces the [`ParquetSource`] of every scan in a finished physical plan.
-///
-/// `ParquetFormat::create_physical_plan` accepts only a [`ParquetSource`], so
-/// listing tables cannot be given another source before planning.
-#[derive(Debug, Default)]
-pub struct UseVendoredPlanner;
-
-impl UseVendoredPlanner {
-    pub fn rewrite(plan: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
-        plan.transform_up(|node| {
-            let Some((config, source)) = node
-                .downcast_ref::<DataSourceExec>()
-                .and_then(|exec| exec.downcast_to_file_source::<ParquetSource>())
-            else {
-                return Ok(Transformed::no(node));
-            };
-            let config = FileScanConfigBuilder::from(config.clone())
-                .with_source(Arc::new(VendoredParquetSource::new(source.clone())))
-                .build();
-            Ok(Transformed::yes(
-                DataSourceExec::from_data_source(config) as Arc<dyn ExecutionPlan>
-            ))
-        })
-        .map(|t| t.data)
     }
 }

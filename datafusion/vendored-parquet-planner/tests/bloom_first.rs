@@ -18,20 +18,30 @@
 //! Runs the same SQL with DataFusion's planner and the vendored one, and
 //! compares the rows and the order of the object store reads.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use datafusion::arrow::array::{Int32Array, RecordBatch, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::util::pretty::pretty_format_batches;
+use datafusion::catalog::Session;
+use datafusion::common::{GetExt, Result};
+use datafusion::datasource::file_format::parquet::{ParquetFormat, ParquetFormatFactory};
+use datafusion::datasource::file_format::{FileFormat, FileFormatFactory};
+use datafusion::datasource::listing::ListingOptions;
+use datafusion::datasource::physical_plan::{FileScanConfig, FileSource, ParquetSource};
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
+use datafusion::execution::session_state::SessionStateBuilder;
 use datafusion::parquet::arrow::ArrowWriter;
 use datafusion::parquet::file::metadata::ParquetMetaDataReader;
 use datafusion::parquet::file::properties::{EnabledStatistics, WriterProperties};
 use datafusion::physical_plan::collect;
-use datafusion::physical_plan::displayable;
-use datafusion::prelude::{ParquetReadOptions, SessionConfig, SessionContext};
+use datafusion::prelude::{SessionConfig, SessionContext};
+use datafusion_datasource::morsel::Morselizer;
+use datafusion_datasource_parquet::source::ParquetMorselizerFactory;
 use futures::stream::BoxStream;
 use object_store::memory::InMemory;
 use object_store::path::Path;
@@ -41,7 +51,73 @@ use object_store::{
     PutResult,
 };
 use parking_lot::Mutex;
-use vendored_parquet_planner::UseVendoredPlanner;
+use vendored_parquet_planner::VendoredPlanner;
+
+/// How the table `t` gets its planner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Setup {
+    /// DataFusion's planner
+    Stock,
+    /// The vendored planner, set on the `ParquetFormat` of a listing table
+    ListingOptions,
+    /// The vendored planner, set by the format factory behind `STORED AS PARQUET`
+    CreateExternalTable,
+    /// A factory that forwards to DataFusion's planner
+    Forwarding,
+}
+
+const VENDORED: [Setup; 2] = [Setup::ListingOptions, Setup::CreateExternalTable];
+
+#[derive(Debug)]
+struct VendoredFormatFactory(ParquetFormatFactory);
+
+impl GetExt for VendoredFormatFactory {
+    fn get_ext(&self) -> String {
+        self.0.get_ext()
+    }
+}
+
+impl FileFormatFactory for VendoredFormatFactory {
+    fn create(
+        &self,
+        state: &dyn Session,
+        format_options: &HashMap<String, String>,
+    ) -> Result<Arc<dyn FileFormat>> {
+        let format = self.0.create(state, format_options)?;
+        let options = format
+            .downcast_ref::<ParquetFormat>()
+            .expect("made by ParquetFormatFactory")
+            .options()
+            .clone();
+        Ok(Arc::new(
+            ParquetFormat::new()
+                .with_options(options)
+                .with_morselizer_factory(Arc::new(VendoredPlanner)),
+        ))
+    }
+
+    fn default(&self) -> Arc<dyn FileFormat> {
+        Arc::new(ParquetFormat::new().with_morselizer_factory(Arc::new(VendoredPlanner)))
+    }
+}
+
+#[derive(Debug, Default)]
+struct ForwardingFactory {
+    calls: AtomicUsize,
+}
+
+impl ParquetMorselizerFactory for ForwardingFactory {
+    fn create_morselizer(
+        &self,
+        source: &ParquetSource,
+        object_store: Arc<dyn ObjectStore>,
+        base_config: &FileScanConfig,
+        partition: usize,
+    ) -> Result<Box<dyn Morselizer>> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        source.create_morselizer(object_store, base_config, partition)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Read {
@@ -201,7 +277,7 @@ async fn run(
     sql: &str,
     pushdown: bool,
     metadata_cache: bool,
-    vendored: bool,
+    setup: Setup,
 ) -> (String, Vec<Read>) {
     let bytes = file_bytes();
     let metadata = ParquetMetaDataReader::new()
@@ -241,34 +317,64 @@ async fn run(
         .with_target_partitions(1)
         .set_usize("datafusion.execution.parquet.metadata_size_hint", 8)
         .set_bool("datafusion.execution.parquet.pushdown_filters", pushdown);
-    let ctx = SessionContext::new_with_config_rt(config, runtime);
+    let mut state = SessionStateBuilder::new()
+        .with_config(config)
+        .with_runtime_env(runtime)
+        .with_default_features()
+        .build();
+    if setup == Setup::CreateExternalTable {
+        state
+            .register_file_format(
+                Arc::new(VendoredFormatFactory(ParquetFormatFactory::new())),
+                true,
+            )
+            .unwrap();
+    }
+    let ctx = SessionContext::new_with_state(state);
     let url = url::Url::parse("test://bucket").unwrap();
     ctx.register_object_store(&url, Arc::clone(&store) as _);
-    ctx.register_parquet("t", "test://bucket/t.parquet", ParquetReadOptions::new())
+
+    let forwarding = Arc::new(ForwardingFactory::default());
+    if setup == Setup::CreateExternalTable {
+        ctx.sql(
+            "CREATE EXTERNAL TABLE t STORED AS PARQUET LOCATION 'test://bucket/t.parquet'",
+        )
         .await
         .unwrap();
+    } else {
+        let mut format = ParquetFormat::new()
+            .with_options(ctx.state().default_table_options().parquet);
+        match setup {
+            Setup::ListingOptions => {
+                format = format.with_morselizer_factory(Arc::new(VendoredPlanner));
+            }
+            Setup::Forwarding => {
+                format = format.with_morselizer_factory(Arc::clone(&forwarding) as _);
+            }
+            Setup::Stock | Setup::CreateExternalTable => {}
+        }
+        let options = ListingOptions::new(Arc::new(format));
+        ctx.register_listing_table("t", "test://bucket/t.parquet", options, None, None)
+            .await
+            .unwrap();
+    }
 
-    let mut plan = ctx
+    let plan = ctx
         .sql(sql)
         .await
         .unwrap()
         .create_physical_plan()
         .await
         .unwrap();
-    if vendored {
-        plan = UseVendoredPlanner::rewrite(plan).unwrap();
-    }
-    let text = displayable(plan.as_ref()).indent(false).to_string();
-    assert_eq!(
-        text.contains("file_type=vendored_parquet"),
-        vendored,
-        "{text}"
-    );
 
     store.reads.lock().clear();
     let batches = collect(plan, ctx.task_ctx()).await.unwrap();
     let rows = pretty_format_batches(&batches).unwrap().to_string();
     let reads = store.reads.lock().clone();
+    assert_eq!(
+        forwarding.calls.load(Ordering::Relaxed) > 0,
+        setup == Setup::Forwarding
+    );
     (rows, reads)
 }
 
@@ -287,12 +393,16 @@ async fn same_rows_as_datafusion() {
         for (pushdown, cache) in
             [(false, false), (false, true), (true, false), (true, true)]
         {
-            let (expected, _) = run(sql, pushdown, cache, false).await;
-            let (actual, _) = run(sql, pushdown, cache, true).await;
-            assert_eq!(
-                expected, actual,
-                "{sql}, pushdown_filters={pushdown}, metadata_cache={cache}"
-            );
+            let (expected, stock) = run(sql, pushdown, cache, Setup::Stock).await;
+            for setup in VENDORED {
+                let (actual, _) = run(sql, pushdown, cache, setup).await;
+                assert_eq!(
+                    expected, actual,
+                    "{sql}, pushdown_filters={pushdown}, metadata_cache={cache}, {setup:?}"
+                );
+            }
+            let forwarded = run(sql, pushdown, cache, Setup::Forwarding).await;
+            assert_eq!((expected, stock), forwarded, "{sql}");
         }
     }
 }
@@ -304,28 +414,32 @@ fn position(reads: &[Read], kind: Read) -> Option<usize> {
 #[tokio::test]
 async fn bloom_filters_are_read_before_the_page_index() {
     let sql = "SELECT s FROM t WHERE a = 51";
-    let (_, stock) = run(sql, false, false, false).await;
-    let (_, vendored) = run(sql, false, false, true).await;
-    println!("stock:    {stock:?}\nvendored: {vendored:?}");
+    let (_, stock) = run(sql, false, false, Setup::Stock).await;
     assert!(
         position(&stock, Read::PageIndex).unwrap()
             < position(&stock, Read::Bloom).unwrap()
     );
-    assert!(
-        position(&vendored, Read::Bloom).unwrap()
-            < position(&vendored, Read::PageIndex).unwrap()
-    );
+    for setup in VENDORED {
+        let (_, reads) = run(sql, false, false, setup).await;
+        println!("stock: {stock:?}\n{setup:?}: {reads:?}");
+        assert!(
+            position(&reads, Read::Bloom).unwrap()
+                < position(&reads, Read::PageIndex).unwrap()
+        );
+    }
 }
 
 #[tokio::test]
 async fn no_page_index_read_when_bloom_filters_prune_everything() {
     let sql = "SELECT s FROM t WHERE a = 50";
-    let (_, stock) = run(sql, false, false, false).await;
-    let (_, vendored) = run(sql, false, false, true).await;
-    println!("stock:    {stock:?}\nvendored: {vendored:?}");
+    let (_, stock) = run(sql, false, false, Setup::Stock).await;
     assert!(stock.contains(&Read::PageIndex));
-    assert!(vendored.contains(&Read::Bloom));
-    assert!(!vendored.contains(&Read::PageIndex));
+    for setup in VENDORED {
+        let (_, reads) = run(sql, false, false, setup).await;
+        println!("stock: {stock:?}\n{setup:?}: {reads:?}");
+        assert!(reads.contains(&Read::Bloom));
+        assert!(!reads.contains(&Read::PageIndex));
+    }
 }
 
 /// Planning a listing table caches the footer together with the page index, so
@@ -333,8 +447,8 @@ async fn no_page_index_read_when_bloom_filters_prune_everything() {
 #[tokio::test]
 async fn metadata_cache_leaves_no_page_index_read_to_reorder() {
     let sql = "SELECT s FROM t WHERE a = 51";
-    for vendored in [false, true] {
-        let (_, reads) = run(sql, false, true, vendored).await;
+    for setup in [Setup::Stock, Setup::ListingOptions] {
+        let (_, reads) = run(sql, false, true, setup).await;
         assert!(reads.contains(&Read::Bloom));
         assert!(!reads.contains(&Read::PageIndex));
     }

@@ -26,4 +26,4 @@ mod opener;
 mod push_decoder;
 mod source;
 
-pub use source::{UseVendoredPlanner, VendoredParquetSource};
+pub use source::VendoredPlanner;
